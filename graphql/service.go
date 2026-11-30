@@ -3,9 +3,11 @@ package graphql
 import (
 	"context"
 	"fmt"
+	"reflect"
 
 	"github.com/graphql-go/graphql"
 	"github.com/graphql-go/graphql/gqlerrors"
+	"github.com/graphql-go/graphql/language/ast"
 	"github.com/graphql-go/graphql/language/parser"
 	"github.com/graphql-go/graphql/language/source"
 )
@@ -211,6 +213,10 @@ func (service *Service) Do(ctx context.Context, p QueryParams) *Result {
 		}
 	}
 
+	if err := validateScalarVariableInputs(&schema, AST, p.OperationName, p.Variables); err != nil {
+		return &graphql.Result{Errors: gqlerrors.FormatErrors(err)}
+	}
+
 	// execute query
 	return service.Executor(graphql.ExecuteParams{
 		Schema:  schema,
@@ -218,6 +224,144 @@ func (service *Service) Do(ctx context.Context, p QueryParams) *Result {
 		Args:    p.Variables,
 		Context: params.Context,
 	})
+}
+
+func validateScalarVariableInputs(schema *graphql.Schema, document *ast.Document, operationName string, variables map[string]interface{}) *gqlerrors.Error {
+	operation := selectOperation(document, operationName)
+	if operation == nil {
+		return nil
+	}
+
+	for _, definition := range operation.VariableDefinitions {
+		name := definition.Variable.Name.Value
+		value, ok := variables[name]
+		if !ok {
+			continue
+		}
+
+		inputType := inputTypeFromAST(schema, definition.Type)
+		if hasCompositeScalarInput(inputType, value) {
+			return gqlerrors.NewError(
+				fmt.Sprintf(`Variable "$%s" has a composite value for a built-in scalar type.`, name),
+				[]ast.Node{definition},
+				"",
+				nil,
+				nil,
+				nil,
+			)
+		}
+	}
+
+	return nil
+}
+
+func selectOperation(document *ast.Document, name string) *ast.OperationDefinition {
+	var selected *ast.OperationDefinition
+	for _, definition := range document.Definitions {
+		operation, ok := definition.(*ast.OperationDefinition)
+		if !ok {
+			continue
+		}
+		if name != "" {
+			if operation.Name != nil && operation.Name.Value == name {
+				return operation
+			}
+			continue
+		}
+		if selected != nil {
+			return nil
+		}
+		selected = operation
+	}
+	return selected
+}
+
+func inputTypeFromAST(schema *graphql.Schema, inputType ast.Type) graphql.Type {
+	switch inputType := inputType.(type) {
+	case *ast.Named:
+		if inputType.Name == nil {
+			return nil
+		}
+		return schema.Type(inputType.Name.Value)
+	case *ast.List:
+		return graphql.NewList(inputTypeFromAST(schema, inputType.Type))
+	case *ast.NonNull:
+		return graphql.NewNonNull(inputTypeFromAST(schema, inputType.Type))
+	default:
+		return nil
+	}
+}
+
+func hasCompositeScalarInput(inputType graphql.Type, value interface{}) bool {
+	type input struct {
+		typ   graphql.Type
+		value interface{}
+	}
+	inputs := []input{{typ: inputType, value: value}}
+
+	for len(inputs) > 0 {
+		current := inputs[len(inputs)-1]
+		inputs = inputs[:len(inputs)-1]
+
+		switch typ := current.typ.(type) {
+		case *graphql.NonNull:
+			inputs = append(inputs, input{typ: typ.OfType, value: current.value})
+		case *graphql.List:
+			values := reflect.ValueOf(current.value)
+			for values.IsValid() && values.Kind() == reflect.Ptr {
+				if values.IsNil() {
+					break
+				}
+				values = values.Elem()
+			}
+			if values.IsValid() && (values.Kind() == reflect.Slice || values.Kind() == reflect.Array) {
+				for i := 0; i < values.Len(); i++ {
+					inputs = append(inputs, input{typ: typ.OfType, value: values.Index(i).Interface()})
+				}
+			} else {
+				inputs = append(inputs, input{typ: typ.OfType, value: current.value})
+			}
+		case *graphql.InputObject:
+			valueMap, ok := current.value.(map[string]interface{})
+			if !ok {
+				continue
+			}
+			fields := typ.Fields()
+			for name, value := range valueMap {
+				if field, ok := fields[name]; ok {
+					inputs = append(inputs, input{typ: field.Type, value: value})
+				}
+			}
+		case *graphql.Scalar:
+			switch typ.Name() {
+			case "String", "ID", "Boolean":
+				if isCompositeInput(current.value) {
+					return true
+				}
+			}
+		}
+	}
+
+	return false
+}
+
+func isCompositeInput(value interface{}) bool {
+	reflected := reflect.ValueOf(value)
+	for reflected.IsValid() && reflected.Kind() == reflect.Ptr {
+		if reflected.IsNil() {
+			return false
+		}
+		reflected = reflected.Elem()
+	}
+	if !reflected.IsValid() {
+		return false
+	}
+	switch reflected.Kind() {
+	case reflect.Array, reflect.Map, reflect.Slice, reflect.Struct:
+		return true
+	default:
+		return false
+	}
 }
 
 type typeRegister struct {
