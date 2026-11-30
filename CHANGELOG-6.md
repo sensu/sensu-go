@@ -7,6 +7,19 @@ and this project adheres to [Semantic
 Versioning](http://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
+### Added
+- Addition of a new watcher configuration to monitor the user updates
+- Added the exit mechanism to disconnect agent when user is disabled
+- Added a struct in store which will get passed down for userConfigs
+
+### Changed
+- The session config to watch over the user updated and the wizzard bus
+- An unreadable `trusted-ca-file` now fails asset fetches instead of falling back to system CAs
+- Updated Go toolchain to 1.27.4
+- Updated ETCD dependencies to sensu/etcd v3.2.1
+- The agent TCP socket now replies `unavailable` instead of `invalid` when a valid event is dropped because the agent is not connected to a backend, and a client that string-matches `ok`/`invalid` will need to handle the new `unavailable` reply
+- The agent Prometheus endpoint (`PrometheusBinding`) is now started by `Run` instead of `NewAgent`, and is stopped when the agent shuts down. An agent that is constructed but never run no longer serves metrics
+
 ### Fixed
 - Fixed `sensuctl dump`, `describe-type` and `edit` quoting integer fields in YAML output since 6.15.0 (yaml.v3 does not handle `json.Number`)
 - Fixed the agent leaving its websocket open after a send or receive error, which leaked a connection per reconnect
@@ -23,25 +36,6 @@ Versioning](http://semver.org/spec/v2.0.0.html).
 - Fixed the agent falling through to use a nil connection if connecting to a backend ever returned an error other than shutdown
 - Fixed the agent hanging on shutdown when events were queued through its API, whether it was connected or not, and a queued event never being returned to the on-disk queue when the connection closed mid-send; those events are now handed back to the on-disk queue and delivered after the next start
 - Fixed a leaked lease and goroutine when the etcd store initializer fails to take its lock or fails to unlock on close, an unclosed etcd client in `sensu-backend upgrade`, and an unacked message in the agent API queue on shutdown
-
-### Changed
-- The agent TCP socket now replies `unavailable` instead of `invalid` when a valid event is dropped because the agent is not connected to a backend, and a client that string-matches `ok`/`invalid` will need to handle the new `unavailable` reply
-- The agent Prometheus endpoint (`PrometheusBinding`) is now started by `Run` instead of `NewAgent`, and is stopped when the agent shuts down. An agent that is constructed but never run no longer serves metrics
-
-## [6.15.1] - 2026-11-18
-
-### Added
-- Addition of a new watcher configuration to monitor the user updates
-- Added the exit mechanism to disconnect agent when user is disabled
-- Added a struct in store which will get passed down for userConfigs
-
-### Changed
-- The session config to watch over the user updated and the wizzard bus
-- An unreadable `trusted-ca-file` now fails asset fetches instead of falling back to system CAs
-- Updated Go toolchain to 1.27.4
-- Updated ETCD dependencies to sensu/etcd v3.2.1
-
-### Fixed
 - Corrected the Ubuntu Bash completion instructions to use `~/.bashrc` for
   interactive non-login shells.
 - Fixed a connection and file descriptor leak when agents fetch assets, such as checks that reference a missing asset
