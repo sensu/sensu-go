@@ -50,7 +50,7 @@ require (
 	github.com/sensu/core/v3 v3.10.9
 	github.com/sensu/lasr v1.2.1
 	github.com/sensu/sensu-api-tools v0.2.2
-	github.com/sensu/sensu-go/types v0.13.0
+	github.com/sensu/sensu-go/types v0.13.1
 	github.com/shirou/gopsutil/v3 v3.23.2
 	github.com/sirupsen/logrus v1.10.2
 	github.com/spf13/cobra v1.10.2

@@ -3859,6 +3859,8 @@ github.com/sensu/sensu-api-tools v0.2.2 h1:pS5ryv2p6THhAVWQXDzczX3zTy/n+SOyQBIWO
 github.com/sensu/sensu-api-tools v0.2.2/go.mod h1:AkWtOJQscnbRyP93I+sNvf/4TufmryWBuj8vElSkvnE=
 github.com/sensu/sensu-go/types v0.13.0 h1:Cu1yLciXXakckkiv6u+VuNxPkVWQslaZogOVpR4IDAg=
 github.com/sensu/sensu-go/types v0.13.0/go.mod h1:Xb1E+aKOtebJ85CjyQCagxlV9lJzGrK6PfPqHj/z6z0=
+github.com/sensu/sensu-go/types v0.13.1 h1:kz6xQRdhwdPEw1jQwVipZjpM8t4Zzpurm/C1cugyroo=
+github.com/sensu/sensu-go/types v0.13.1/go.mod h1:pPOWi7hUpTNgLarAR9eNtVf1WIUcW65H07FkU6lEIUw=
 github.com/sensu/websocket v1.0.3 h1:gtkyFr89t9Dl954uSvP4HJEtOaaVQIqAsxO7dC2ZOJU=
 github.com/sensu/websocket v1.0.3/go.mod h1:/2FQ/QmV9jtS2MOqgVKJB8kbqqxRp0MBrjyrm8YyAOk=
 github.com/shirou/gopsutil/v3 v3.23.2 h1:PAWSuiAszn7IhPMBtXsbSCafej7PqUOvY6YywlQUExU=
