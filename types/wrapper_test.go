@@ -1,6 +1,7 @@
 package types_test
 
 import (
+	"math"
 	"reflect"
 	"strings"
 	"testing"
@@ -65,6 +66,19 @@ func TestWrapper_MarshalYAMLNumbers(t *testing.T) {
 			t.Errorf("text = %#v, want string \"10\"\n%s", decoded.Spec["text"], out)
 		}
 	})
+}
+
+func TestWrapper_MarshalYAMLLargeUint(t *testing.T) {
+	out, err := yaml.Marshal(types.Wrapper{
+		TypeMeta: corev2.TypeMeta{Type: "Foo", APIVersion: "core/v2"},
+		Value:    map[string]interface{}{"big": uint64(math.MaxUint64)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "big: 18446744073709551615\n"; !strings.Contains(string(out), want) {
+		t.Errorf("output missing %q:\n%s", want, out)
+	}
 }
 
 func TestWrapper_UnmarshalJSON(t *testing.T) {

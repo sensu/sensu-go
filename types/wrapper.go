@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path"
 	"reflect"
+	"strconv"
 	"strings"
 
 	corev2 "github.com/sensu/core/v2"
@@ -141,7 +142,7 @@ func (w Wrapper) MarshalYAML() (interface{}, error) {
 }
 
 // normalizeNumbers recursively replaces every json.Number found in maps and
-// slices with an int64 or, failing that, a float64. yaml.v3 has no json.Number
+// slices with an int64, then a uint64, then, failing both, a float64. yaml.v3 has no json.Number
 // support and would otherwise emit the numbers as quoted strings. Values that
 // parse as neither are left untouched.
 func normalizeNumbers(v interface{}) interface{} {
@@ -149,6 +150,9 @@ func normalizeNumbers(v interface{}) interface{} {
 	case json.Number:
 		if i, err := v.Int64(); err == nil {
 			return i
+		}
+		if u, err := strconv.ParseUint(v.String(), 10, 64); err == nil {
+			return u
 		}
 		if f, err := v.Float64(); err == nil {
 			return f
