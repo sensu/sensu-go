@@ -8,6 +8,12 @@ Versioning](http://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Added
+### Changed
+### Fixed
+
+## [6.16.0] - 2026-12-12
+
+### Added
 - Addition of a new watcher configuration to monitor the user updates
 - Added the exit mechanism to disconnect agent when user is disabled
 - Added a struct in store which will get passed down for userConfigs
