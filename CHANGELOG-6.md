@@ -14,12 +14,8 @@ Versioning](http://semver.org/spec/v2.0.0.html).
 ## [6.16.0] - 2026-12-12
 
 ### Added
-- Addition of a new watcher configuration to monitor the user updates
-- Added the exit mechanism to disconnect agent when user is disabled
-- Added a struct in store which will get passed down for userConfigs
 
 ### Changed
-- The session config to watch over the user updated and the wizzard bus
 - An unreadable `trusted-ca-file` now fails asset fetches instead of falling back to system CAs
 - Updated Go toolchain to 1.27.4
 - Updated ETCD dependencies to sensu/etcd v3.2.1
