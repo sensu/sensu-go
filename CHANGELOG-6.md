@@ -21,6 +21,7 @@ Versioning](http://semver.org/spec/v2.0.0.html).
 - Updated ETCD dependencies to sensu/etcd v3.2.1
 - The agent TCP socket now replies `unavailable` instead of `invalid` when a valid event is dropped because the agent is not connected to a backend, and a client that string-matches `ok`/`invalid` will need to handle the new `unavailable` reply
 - The agent Prometheus endpoint (`PrometheusBinding`) is now started by `Run` instead of `NewAgent`, and is stopped when the agent shuts down. An agent that is constructed but never run no longer serves metrics
+- Legacy check handlers now always apply the `not_silenced` filter, and this cannot be turned off. In 6.13.x and earlier, legacy handlers without `not_silenced` received silenced events
 
 ### Fixed
 - Fixed `sensuctl dump`, `describe-type` and `edit` quoting integer fields in YAML output since 6.15.0 (yaml.v3 does not handle `json.Number`)
@@ -34,7 +35,6 @@ Versioning](http://semver.org/spec/v2.0.0.html).
 - Fixed log file retention never removing expired archives, and a directory handle leak while reaping. Because earlier versions never removed them, the first reap after upgrading removes every archive older than the configured retention setting at once
 - Fixed tessen requests having no timeout, and smaller goroutine and handle leaks in the agent session timer, event logger, BoltDB handles and Prometheus endpoint
 - Fixed the agent database handle staying locked when creating the agent fails after it was opened
-- Fixed silences being ignored by legacy check handlers: legacy handlers now apply the `not_silenced` filter, so silenced events are suppressed as they were before silenced events were delivered to pipelines. This is a behaviour change that cannot be turned off: legacy handlers no longer receive silenced events
 - Fixed the agent falling through to use a nil connection if connecting to a backend ever returned an error other than shutdown
 - Fixed the agent hanging on shutdown when events were queued through its API, whether it was connected or not, and a queued event never being returned to the on-disk queue when the connection closed mid-send; those events are now handed back to the on-disk queue and delivered after the next start
 - Fixed a leaked lease and goroutine when the etcd store initializer fails to take its lock or fails to unlock on close, an unclosed etcd client in `sensu-backend upgrade`, and an unacked message in the agent API queue on shutdown
@@ -42,7 +42,8 @@ Versioning](http://semver.org/spec/v2.0.0.html).
   interactive non-login shells.
 - Fixed a connection and file descriptor leak when agents fetch assets, such as checks that reference a missing asset
 - Fixed silenced events being skipped by all pipeline workflows, so handlers now receive them unless a workflow uses the `not_silenced` filter
-- Fixed resolution events being dropped after an `expire_on_resolve` silence is cleared
+- Fixed resolution events being dropped after an `expire_on_resolve` silence is cleared, a regression in 6.14.0
+- Fixed expired `expire_on_resolve` silences not being cleared when the check output is truncated
 - Fixed agentd leaking the agent connection, the user-config bus subscription and a context when a session fails to be created
 
 ## [6.15.0] - 2026-10-12
