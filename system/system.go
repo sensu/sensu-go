@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"net"
 	"net/http"
 	"os"
@@ -200,6 +201,11 @@ func dialEC2(ctx context.Context, wg *sync.WaitGroup) <-chan string {
 			// unlikely
 			panic(err)
 		}
+		// IMDSv2 instances reject requests without a session token (401).
+		// Attach one when available; IMDSv1 instances ignore the header.
+		if token := ec2MetadataToken(ctx); token != "" {
+			req.Header.Set("X-aws-ec2-metadata-token", token)
+		}
 		resp, err := http.DefaultClient.Do(req)
 		if err != nil {
 			logger.WithError(err).Debug("request failed")
@@ -212,6 +218,36 @@ func dialEC2(ctx context.Context, wg *sync.WaitGroup) <-chan string {
 		}
 	}()
 	return c
+}
+
+// ec2MetadataToken requests an IMDSv2 session token. It returns an empty string
+// when the token endpoint is unavailable, which is the case on IMDSv1-only
+// instances, so callers fall back to an unauthenticated request.
+func ec2MetadataToken(ctx context.Context) string {
+	return tokenFromBase(ctx, "http://169.254.169.254")
+}
+
+// tokenFromBase is ec2MetadataToken with the metadata base URL injectable for tests.
+func tokenFromBase(ctx context.Context, base string) string {
+	req, err := http.NewRequestWithContext(
+		ctx, "PUT", base+"/latest/api/token", nil)
+	if err != nil {
+		return ""
+	}
+	req.Header.Set("X-aws-ec2-metadata-token-ttl-seconds", "60")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return ""
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return ""
+	}
+	b, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(b))
 }
 
 func dialGCP(ctx context.Context, wg *sync.WaitGroup) <-chan string {
