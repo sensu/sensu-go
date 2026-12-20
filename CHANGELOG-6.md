@@ -10,6 +10,7 @@ Versioning](http://semver.org/spec/v2.0.0.html).
 ### Added
 ### Changed
 ### Fixed
+- Fixed asset installation holding a BoltDB write transaction for the whole download, which blocked other asset installs and last-accessed updates until it finished
 
 ## [6.16.0] - 2026-12-12
 
