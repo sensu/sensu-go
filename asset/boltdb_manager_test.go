@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"testing"
+	"time"
 
 	bolt "go.etcd.io/bbolt"
 
@@ -286,5 +287,91 @@ func TestSuccessfulGetAsset(t *testing.T) {
 	if d2 := runtimeAsset.LibDir(); d2 != d {
 		t.Logf("expected lib path to be %s, got %s", d, d2)
 		t.Fail()
+	}
+}
+
+type blockingFetcher struct {
+	started chan struct{}
+	release chan struct{}
+}
+
+func (m *blockingFetcher) Fetch(context.Context, string, map[string]string) (*os.File, error) {
+	close(m.started)
+	<-m.release
+	return os.CreateTemp(os.TempDir(), "boltdb_manager_test_blocking_fetcher")
+}
+
+// TestGetDoesNotHoldWriteTransactionDuringFetch ensures a slow download does
+// not block unrelated BoltDB writers (e.g. last-accessed updates for other
+// assets) for its whole duration.
+func TestGetDoesNotHoldWriteTransactionDuringFetch(t *testing.T) {
+	tmpFile, err := os.CreateTemp(os.TempDir(), "asset_test_get_blocking_fetch.db")
+	if err != nil {
+		t.Fatalf("unable to create test boltdb file: %v", err)
+	}
+	defer tmpFile.Close()
+	defer os.Remove(tmpFile.Name())
+
+	db, err := bolt.Open(tmpFile.Name(), 0666, &bolt.Options{})
+	if err != nil {
+		t.Fatalf("unable to open boltdb in test: %v", err)
+	}
+	defer db.Close()
+
+	fetcher := &blockingFetcher{started: make(chan struct{}), release: make(chan struct{})}
+	manager := &boltDBAssetManager{
+		localStorage: t.TempDir(),
+		db:           db,
+		fetcher:      fetcher,
+		verifier:     &mockVerifier{true},
+		expander:     &mockExpander{true},
+	}
+	a := &types.Asset{
+		ObjectMeta: types.ObjectMeta{Name: "asset", Namespace: "default"},
+		Sha512:     "sha-blocking",
+		URL:        "path",
+	}
+
+	type result struct {
+		asset *RuntimeAsset
+		err   error
+	}
+	done := make(chan result, 1)
+	go func() {
+		asset, err := manager.Get(context.Background(), a)
+		done <- result{asset, err}
+	}()
+
+	<-fetcher.started
+
+	writeDone := make(chan error, 1)
+	go func() {
+		writeDone <- db.Update(func(tx *bolt.Tx) error {
+			bucket, err := tx.CreateBucketIfNotExists([]byte("assets"))
+			if err != nil {
+				return err
+			}
+			return bucket.Put([]byte("other"), []byte("{}"))
+		})
+	}()
+
+	select {
+	case err := <-writeDone:
+		if err != nil {
+			t.Fatalf("unrelated write failed during fetch: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		close(fetcher.release)
+		<-done
+		t.Fatal("unrelated BoltDB write blocked while asset fetch was in progress")
+	}
+
+	close(fetcher.release)
+	res := <-done
+	if res.err != nil {
+		t.Fatalf("expected no error getting asset, got: %v", res.err)
+	}
+	if res.asset == nil {
+		t.Fatal("expected runtime asset, got nil")
 	}
 }
