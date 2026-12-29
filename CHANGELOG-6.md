@@ -57,11 +57,10 @@ Versioning](http://semver.org/spec/v2.0.0.html).
 - Migrated CI from AppVeyor to GitHub Actions
 
 ### Fixed
-- Resolved multiple CVE vulnerabilities by comprehensive dependency upgrades:
-  - CVE-2026-42cj: Updated OpenTelemetry dependencies to patch medium-severity DoS vulnerability
-  - GHSA-vp52-pcj8-j9qc (CVE-2026-84304): Upgraded gRPC to v1.83.2, fixing HTTP/2 DATA frame heap exhaustion
-  - GO-2026-6303/6354/6355: Upgraded golang.org/x/crypto to v0.56.0 for SSH CVE fixes
-  - Comprehensive security hardening of core dependencies
+- Resolved dependency security findings via upgrades:
+  - `google.golang.org/grpc` upgraded to v1.83.2, addressing [GHSA-vp52-pcj8-j9qc](https://github.com/advisories/GHSA-vp52-pcj8-j9qc) (CVE-2026-84304, reachable HTTP/2 DATA frame heap exhaustion) and [GHSA-2v4p-qf9q-27wj](https://github.com/advisories/GHSA-2v4p-qf9q-27wj) (#5181)
+  - `golang.org/x/crypto` upgraded to v0.56.0 for SSH advisories GO-2026-6303/6354/6355 (not reachable in Sensu Go; only `golang.org/x/crypto/bcrypt` is imported) (#5181)
+  - `go.opentelemetry.io/otel*` indirect dependencies upgraded to v1.46.0 (and `otelgrpc` to v0.71.0) (#5181, #5182; previously misattributed to invalid ID `CVE-2026-42cj` / `GHSA-42cj-99w8-cp2p`, which affects `go.opentelemetry.io/otel/bridge/opentracing` `< v1.45.0` and is not imported by Sensu Go)
 - Fixed spurious continue token generation in pagination when limit equals total event count
 - Fixed agent panic on malformed prometheus_text metric parsing
 - Fixed asset fetcher file descriptor leak on non-200 HTTP responses
@@ -140,8 +139,9 @@ Versioning](http://semver.org/spec/v2.0.0.html).
 - Improved configuration error reporting with file and line details when utilising `sensuctl`
 
 ### Security
-- Updated dependency _golang.org/x/crypto_ to 0.33.0 to address [CVE-2024-45338 GHSA-w32m-9786-jp63](https://github.com/advisories/GHSA-w32m-9786-jp63)[](https://github.com/advisories/GHSA-w32m-9786-jp63)
-- Updated dependency _github.com/golang-jwt/jwt/v4_ to 4.5.1 to address [CVE-2024-51744 GHSA-29wx-vh33-7x7r](https://github.com/advisories/GHSA-29wx-vh33-7x7r)
+- Updated dependency _golang.org/x/net_ to 0.35.0 to address [CVE-2024-45338 / GHSA-w32m-9786-jp63](https://github.com/advisories/GHSA-w32m-9786-jp63) (not reachable in Sensu Go; only `golang.org/x/net/context` is imported directly)
+- Updated dependency _golang.org/x/crypto_ to 0.33.0 to address [CVE-2024-45337 / GHSA-v778-237x-gjrc](https://github.com/advisories/GHSA-v778-237x-gjrc) (not reachable in Sensu Go; only `golang.org/x/crypto/bcrypt` is imported)
+- Updated dependency _github.com/golang-jwt/jwt/v4_ to 4.5.1 to address [CVE-2024-51744 / GHSA-29wx-vh33-7x7r](https://github.com/advisories/GHSA-29wx-vh33-7x7r)
 
 ## [6.12.0] - 2024-11-13
 
