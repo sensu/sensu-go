@@ -90,3 +90,106 @@ func Test_handleConfig(t *testing.T) {
 		t.Fatalf("handleConfig() host = %s, want %s", host, "localhost")
 	}
 }
+
+func TestHandleConfig_DetectCloudProvider(t *testing.T) {
+	tests := []struct {
+		name       string
+		configYAML string
+		env        map[string]string
+		args       []string
+		want       bool
+	}{
+		{
+			name: "default false",
+			want: false,
+		},
+		{
+			name:       "enabled via config file",
+			configYAML: "detect-cloud-provider: true\n",
+			want:       true,
+		},
+		{
+			name:       "enabled via SENSU_DETECT_CLOUD_PROVIDER fallback",
+			configYAML: "detect-cloud-provider: false\n",
+			env:        map[string]string{envDetectCloudProvider: "true"},
+			want:       true,
+		},
+		{
+			name:       "enabled via SENSU_BACKEND_DETECT_CLOUD_PROVIDER",
+			configYAML: "detect-cloud-provider: false\n",
+			env:        map[string]string{envBackendDetectCloudProvider: "true"},
+			want:       true,
+		},
+		{
+			name: "SENSU_BACKEND_DETECT_CLOUD_PROVIDER=false overrides SENSU_DETECT_CLOUD_PROVIDER=true",
+			env: map[string]string{
+				envBackendDetectCloudProvider: "false",
+				envDetectCloudProvider:        "true",
+			},
+			want: false,
+		},
+		{
+			name: "SENSU_BACKEND_DETECT_CLOUD_PROVIDER=true overrides SENSU_DETECT_CLOUD_PROVIDER=false",
+			env: map[string]string{
+				envBackendDetectCloudProvider: "true",
+				envDetectCloudProvider:        "false",
+			},
+			want: true,
+		},
+		{
+			name: "CLI flag true overrides SENSU_BACKEND_DETECT_CLOUD_PROVIDER=false",
+			env:  map[string]string{envBackendDetectCloudProvider: "false"},
+			args: []string{"--detect-cloud-provider"},
+			want: true,
+		},
+		{
+			name: "CLI flag false overrides both env vars",
+			env: map[string]string{
+				envBackendDetectCloudProvider: "true",
+				envDetectCloudProvider:        "true",
+			},
+			args: []string{"--detect-cloud-provider=false"},
+			want: false,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			viper.Reset()
+			t.Cleanup(viper.Reset)
+
+			// Isolate from any external environment variables.
+			t.Setenv("SENSU_BACKEND_CONFIG_FILE", "")
+			t.Setenv(envBackendDetectCloudProvider, "")
+			t.Setenv(envDetectCloudProvider, "")
+			for k, v := range tc.env {
+				t.Setenv(k, v)
+			}
+
+			args := append([]string{}, tc.args...)
+			if tc.configYAML != "" {
+				f := tempConfig(t, tc.configYAML)
+				t.Cleanup(func() {
+					_ = f.Close()
+					_ = os.Remove(f.Name())
+				})
+				args = append(args, fmt.Sprintf("--%s=%s", flagConfigFile, f.Name()))
+			}
+
+			cmd := &cobra.Command{Use: "start"}
+			if err := handleConfig(cmd, args, true); err != nil {
+				t.Fatalf("handleConfig() unexpected error: %v", err)
+			}
+			if err := cmd.Flags().Parse(args); err != nil {
+				t.Fatalf("Flags().Parse() unexpected error: %v", err)
+			}
+			if err := viper.BindPFlags(cmd.Flags()); err != nil {
+				t.Fatalf("viper.BindPFlags() unexpected error: %v", err)
+			}
+
+			if got := viper.GetBool(flagDetectCloudProvider); got != tc.want {
+				t.Fatalf("detect-cloud-provider = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}

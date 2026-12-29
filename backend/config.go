@@ -80,6 +80,9 @@ type Config struct {
 	// Pipelined Configuration
 	DeregistrationHandler string
 
+	// DetectCloudProvider enables cloud provider detection mechanisms.
+	DetectCloudProvider bool
+
 	// Labels are key-value pairs that users can provide to backend entities
 	Labels map[string]string
 

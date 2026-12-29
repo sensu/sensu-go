@@ -61,6 +61,7 @@ const (
 	flagDashboardKeyFile      = "dashboard-key-file"
 	flagDashboardWriteTimeout = "dashboard-write-timeout"
 	flagDeregistrationHandler = "deregistration-handler"
+	flagDetectCloudProvider   = "detect-cloud-provider"
 	flagCacheDir              = "cache-dir"
 	flagStateDir              = "state-dir"
 	flagCertFile              = "cert-file"
@@ -117,6 +118,10 @@ const (
 	// Etcd Client Auth Env vars
 	envEtcdClientUsername = "etcd-client-username"
 	envEtcdClientPassword = "etcd-client-password"
+
+	// Detect cloud provider env vars (backend-prefixed primary, agent-compatible fallback)
+	envBackendDetectCloudProvider = "SENSU_BACKEND_DETECT_CLOUD_PROVIDER"
+	envDetectCloudProvider        = "SENSU_DETECT_CLOUD_PROVIDER"
 
 	// Etcd unsafe constants
 	flagEtcdUnsafeNoFsync = "etcd-unsafe-no-fsync"
@@ -263,6 +268,7 @@ func StartCommand(initialize InitializeFunc) *cobra.Command {
 				DashboardTLSKeyFile:   viper.GetString(flagDashboardKeyFile),
 				DashboardWriteTimeout: viper.GetDuration(flagDashboardWriteTimeout),
 				DeregistrationHandler: viper.GetString(flagDeregistrationHandler),
+				DetectCloudProvider:   viper.GetBool(flagDetectCloudProvider),
 				CacheDir:              viper.GetString(flagCacheDir),
 				StateDir:              viper.GetString(flagStateDir),
 
@@ -453,6 +459,7 @@ func handleConfig(cmd *cobra.Command, arguments []string, server bool) error {
 		viper.SetDefault(flagDashboardKeyFile, "")
 		viper.SetDefault(flagDashboardWriteTimeout, "15s")
 		viper.SetDefault(flagDeregistrationHandler, "")
+		viper.SetDefault(flagDetectCloudProvider, false)
 		viper.SetDefault(flagCacheDir, path.SystemCacheDir("sensu-backend"))
 		viper.SetDefault(flagStateDir, path.SystemDataDir("sensu-backend"))
 		viper.SetDefault(flagCertFile, "")
@@ -513,6 +520,9 @@ func handleConfig(cmd *cobra.Command, arguments []string, server bool) error {
 	viper.SetEnvPrefix(environmentPrefix)
 	viper.SetEnvKeyReplacer(strings.NewReplacer("-", "_"))
 	viper.AutomaticEnv()
+	if server {
+		_ = viper.BindEnv(flagDetectCloudProvider, envBackendDetectCloudProvider, envDetectCloudProvider)
+	}
 
 	// Use our custom template for the start command
 	cobra.AddTemplateFunc("categoryFlags", categoryFlags)
@@ -597,6 +607,7 @@ func flagSet(server bool) *pflag.FlagSet {
 		flagSet.String(flagDashboardKeyFile, viper.GetString(flagDashboardKeyFile), "dashboard TLS certificate key in PEM format")
 		flagSet.Duration(flagDashboardWriteTimeout, viper.GetDuration(flagDashboardWriteTimeout), "maximum duration before timing out writes of responses")
 		flagSet.String(flagDeregistrationHandler, viper.GetString(flagDeregistrationHandler), "default deregistration handler")
+		flagSet.Bool(flagDetectCloudProvider, viper.GetBool(flagDetectCloudProvider), "enable cloud provider detection")
 		flagSet.String(flagCacheDir, viper.GetString(flagCacheDir), "path to store cached data")
 		flagSet.StringP(flagStateDir, "d", viper.GetString(flagStateDir), "path to sensu state storage")
 		flagSet.String(flagCertFile, viper.GetString(flagCertFile), "TLS certificate in PEM format")
