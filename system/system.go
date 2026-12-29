@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"net"
 	"net/http"
 	"os"
@@ -190,15 +191,25 @@ func cloudMetadataFallback(outerCtx context.Context) string {
 }
 
 func dialEC2(ctx context.Context, wg *sync.WaitGroup) <-chan string {
+	return dialEC2FromBase(ctx, wg, "http://169.254.169.254")
+}
+
+// dialEC2FromBase is dialEC2 with the metadata base URL injectable for tests.
+func dialEC2FromBase(ctx context.Context, wg *sync.WaitGroup, base string) <-chan string {
 	c := make(chan string, 1)
 	go func() {
 		defer wg.Done()
-		logger.Debug("GET http://169.254.169.254/latest/dynamic/instance-identity")
-		req, err := http.NewRequestWithContext(
-			ctx, "GET", "http://169.254.169.254/latest/dynamic/instance-identity", nil)
+		url := base + "/latest/dynamic/instance-identity"
+		logger.Debug("GET " + url)
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 		if err != nil {
 			// unlikely
 			panic(err)
+		}
+		// IMDSv2 instances reject requests without a session token (401).
+		// Attach one when available; IMDSv1 instances ignore the header.
+		if token := tokenFromBase(ctx, base); token != "" {
+			req.Header.Set("X-aws-ec2-metadata-token", token)
 		}
 		resp, err := http.DefaultClient.Do(req)
 		if err != nil {
@@ -212,6 +223,31 @@ func dialEC2(ctx context.Context, wg *sync.WaitGroup) <-chan string {
 		}
 	}()
 	return c
+}
+
+// tokenFromBase requests an IMDSv2 session token from base. It returns an empty
+// string when the token endpoint is unavailable (e.g. IMDSv1-only instances),
+// allowing callers to fall back to an unauthenticated request.
+func tokenFromBase(ctx context.Context, base string) string {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPut, base+"/latest/api/token", nil)
+	if err != nil {
+		return ""
+	}
+	req.Header.Set("X-aws-ec2-metadata-token-ttl-seconds", "60")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		logger.WithError(err).Debug("IMDSv2 token request failed")
+		return ""
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return ""
+	}
+	b, err := io.ReadAll(io.LimitReader(resp.Body, 4096))
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(b))
 }
 
 func dialGCP(ctx context.Context, wg *sync.WaitGroup) <-chan string {

@@ -386,7 +386,7 @@ func Initialize(ctx context.Context, config *Config) (*Backend, error) {
 	messaging.MultiplexSignal(b.RunContext(), bus, syscall.SIGHUP)
 
 	// Initialize asset manager
-	backendEntity := b.getBackendEntity(config)
+	backendEntity := b.getBackendEntity(ctx, config)
 	logger.WithField("entity", backendEntity).Info("backend entity information")
 	var trustedCAFile string
 	if config.TLS != nil {
@@ -403,7 +403,7 @@ func Initialize(ctx context.Context, config *Config) (*Backend, error) {
 	}
 
 	// Create sensu-system namespace and backend entity
-	br := resource.New(b.Store, b.Store, bus)
+	br := resource.New(b.Store, b.Store, bus, resource.WithCloudProvider(backendEntity.System.CloudProvider))
 	if err := br.EnsureBackendResources(ctx); err != nil {
 		return nil, fmt.Errorf("error creating system namespace and backend entity: %s", err.Error())
 	}
@@ -608,7 +608,7 @@ func Initialize(ctx context.Context, config *Config) (*Backend, error) {
 		EventClient:       api.NewEventClient(b.Store, auth, bus),
 		EventFilterClient: api.NewEventFilterClient(b.Store, auth),
 		GetBackendEntity: func() (interface{ GetMetadata() *corev2.ObjectMeta }, error) {
-			return &CoreV3MetaAdapter{In: b.getBackendEntity(config)}, nil
+			return &CoreV3MetaAdapter{In: backendEntity}, nil
 		},
 		HandlerClient:     api.NewHandlerClient(b.Store, auth),
 		HealthController:  actions.NewHealthController(b.Store, b.Client.Cluster, etcdClientTLSConfig),
@@ -969,10 +969,15 @@ func (b *Backend) Stop() {
 	b.runCancel()
 }
 
-func (b *Backend) getBackendEntity(config *Config) *corev2.Entity {
+var (
+	defaultCloudProviderDetectionTimeout = 20 * time.Second
+	getCloudProvider                     = system.GetCloudProvider
+)
+
+func (b *Backend) getBackendEntity(ctx context.Context, config *Config) *corev2.Entity {
 	entity := &corev2.Entity{
 		EntityClass: corev2.EntityBackendClass,
-		System:      getSystemInfo(),
+		System:      getSystemInfo(ctx, config.DetectCloudProvider),
 		ObjectMeta: corev2.ObjectMeta{
 			Name:        getDefaultBackendID(),
 			Labels:      b.Cfg.Labels,
@@ -1000,10 +1005,18 @@ func getDefaultBackendID() string {
 }
 
 // getSystemInfo returns the system info of the backend
-func getSystemInfo() corev2.System {
+func getSystemInfo(ctx context.Context, detectCloudProvider bool) corev2.System {
 	info, err := system.Info(true)
 	if err != nil {
 		logger.WithError(err).Error("error getting system info")
+	}
+	if detectCloudProvider {
+		detectCtx, cancel := context.WithTimeout(ctx, defaultCloudProviderDetectionTimeout)
+		defer cancel()
+		info.CloudProvider = getCloudProvider(detectCtx)
+		if info.CloudProvider == "" && detectCtx.Err() != nil {
+			logger.WithError(detectCtx.Err()).Warn("couldn't detect cloud provider within deadline")
+		}
 	}
 	return info
 }

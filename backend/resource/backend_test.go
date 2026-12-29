@@ -105,7 +105,7 @@ func TestBackendResource_GenerateBackendEvent(t *testing.T) {
 	mmb := &mockMessageBus{published: []*corev2.Event{}}
 
 	br := New(mns, mes, mmb)
-	br.backendEntity, _ = getEntity()
+	br.backendEntity, _ = br.getEntity()
 	br.repeatIntervalSec = 2
 
 	mmb.On("Publish", messaging.TopicEventRaw, mock.MatchedBy(func(input interface{}) bool {
@@ -145,4 +145,30 @@ func TestBackendResource_GenerateBackendEvent(t *testing.T) {
 	assert.Equal(t, "1", mmb.published[0].Check.Output)
 	assert.Equal(t, "3", mmb.published[1].Check.Output)
 	assert.Equal(t, "4", mmb.published[2].Check.Output)
+}
+
+func TestBackendResource_EnsureBackendResources_CloudProvider(t *testing.T) {
+	ctx := context.Background()
+	mes := &mockEntityStore{}
+	mns := &mockNamespaceStore{}
+	mmb := &mockMessageBus{published: []*corev2.Event{}}
+
+	br := New(mns, mes, mmb, WithCloudProvider("EC2"))
+
+	var storedEntity *types.Entity
+	mns.On("GetNamespace", ctx, systemNamespaceName).Return(&types.Namespace{Name: systemNamespaceName}, nil)
+	mes.On("UpdateEntity", ctx, mock.AnythingOfType("*v2.Entity")).Run(func(args mock.Arguments) {
+		storedEntity = args.Get(1).(*types.Entity)
+	}).Return(nil)
+	mmb.On("Publish", messaging.TopicEventRaw, mock.AnythingOfType("*v2.Event")).Return(nil)
+
+	assert.NoError(t, br.EnsureBackendResources(ctx))
+	if assert.NotNil(t, storedEntity) {
+		assert.Equal(t, "EC2", storedEntity.System.CloudProvider)
+	}
+
+	assert.NoError(t, br.GenerateBackendEvent(ComponentSecrets, 0, "ok"))
+	if assert.Len(t, mmb.published, 1) {
+		assert.Equal(t, "EC2", mmb.published[0].Entity.System.CloudProvider)
+	}
 }

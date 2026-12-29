@@ -25,6 +25,17 @@ type BackendResource struct {
 	backendEntity     *corev2.Entity
 	lastEvents        map[string]*eventInfo
 	repeatIntervalSec int64
+	cloudProvider     string
+}
+
+// Option configures a BackendResource.
+type Option func(*BackendResource)
+
+// WithCloudProvider sets the cloud provider applied to the persisted backend entity.
+func WithCloudProvider(cloudProvider string) Option {
+	return func(br *BackendResource) {
+		br.cloudProvider = cloudProvider
+	}
 }
 
 const (
@@ -35,14 +46,20 @@ const (
 	systemNamespaceName = "sensu-system"
 )
 
-func New(nsStore store.NamespaceStore, entityStore store.EntityStore, bus messaging.MessageBus) *BackendResource {
-	return &BackendResource{
+func New(nsStore store.NamespaceStore, entityStore store.EntityStore, bus messaging.MessageBus, opts ...Option) *BackendResource {
+	br := &BackendResource{
 		nsStore:           nsStore,
 		entityStore:       entityStore,
 		bus:               bus,
 		lastEvents:        map[string]*eventInfo{},
 		repeatIntervalSec: int64(30),
 	}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(br)
+		}
+	}
+	return br
 }
 
 func (br *BackendResource) EnsureBackendResources(ctx context.Context) error {
@@ -58,7 +75,7 @@ func (br *BackendResource) EnsureBackendResources(ctx context.Context) error {
 		}
 	}
 
-	backendEntity, err := getEntity()
+	backendEntity, err := br.getEntity()
 	if err != nil {
 		return err
 	}
@@ -109,11 +126,12 @@ func (br *BackendResource) GenerateBackendEvent(component string, status uint32,
 	return err
 }
 
-func getEntity() (*corev2.Entity, error) {
+func (br *BackendResource) getEntity() (*corev2.Entity, error) {
 	systemInfo, err := system.Info(true)
 	if err != nil {
 		return nil, err
 	}
+	systemInfo.CloudProvider = br.cloudProvider
 	meta := corev2.NewObjectMeta(systemInfo.Hostname, systemNamespaceName)
 	return &corev2.Entity{
 		EntityClass: "backend",
