@@ -226,3 +226,110 @@ func TestBackendResource_EnsureBackendResources_DefaultEmptyMaps(t *testing.T) {
 	assert.NotNil(t, storedEntity.Annotations)
 	assert.Empty(t, storedEntity.Annotations)
 }
+
+func TestBackendResource_New_NilAndOverrideOptions(t *testing.T) {
+	ctx := context.Background()
+	mes := &mockEntityStore{}
+	mns := &mockNamespaceStore{}
+	mmb := &mockMessageBus{}
+
+	br := New(
+		mns,
+		mes,
+		mmb,
+		nil,
+		WithLabels(map[string]string{"cluster": "old"}),
+		WithLabels(map[string]string{"cluster": "new"}),
+		WithAnnotations(nil),
+	)
+	br.systemInfo = func(bool) (types.System, error) {
+		return system.MockInfo(), nil
+	}
+
+	var storedEntity *types.Entity
+	mns.On("GetNamespace", ctx, systemNamespaceName).Return(&types.Namespace{Name: systemNamespaceName}, nil)
+	mes.On("UpdateEntity", ctx, mock.AnythingOfType("*v2.Entity")).Run(func(args mock.Arguments) {
+		storedEntity = args.Get(1).(*types.Entity)
+	}).Return(nil)
+
+	require.NoError(t, br.EnsureBackendResources(ctx))
+	require.NotNil(t, storedEntity)
+	assert.Equal(t, map[string]string{"cluster": "new"}, storedEntity.Labels)
+	assert.NotNil(t, storedEntity.Annotations)
+	assert.Empty(t, storedEntity.Annotations)
+}
+
+func TestBackendResource_EnsureBackendResources_Errors(t *testing.T) {
+	t.Run("GetNamespace error", func(t *testing.T) {
+		ctx := context.Background()
+		mes := &mockEntityStore{}
+		mns := &mockNamespaceStore{}
+		mmb := &mockMessageBus{}
+
+		br := New(mns, mes, mmb, WithLabels(map[string]string{"a": "b"}))
+		mns.On("GetNamespace", ctx, systemNamespaceName).Return((*types.Namespace)(nil), errors.New("ns lookup failed"))
+
+		err := br.EnsureBackendResources(ctx)
+		require.Error(t, err)
+		assert.Nil(t, br.backendEntity)
+		mes.AssertNotCalled(t, "UpdateEntity", mock.Anything, mock.Anything)
+	})
+
+	t.Run("CreateNamespace error", func(t *testing.T) {
+		ctx := context.Background()
+		mes := &mockEntityStore{}
+		mns := &mockNamespaceStore{}
+		mmb := &mockMessageBus{}
+
+		br := New(mns, mes, mmb)
+		mns.On("GetNamespace", ctx, systemNamespaceName).Return((*types.Namespace)(nil), nil)
+		mns.On("CreateNamespace", ctx, &types.Namespace{Name: systemNamespaceName}).Return(errors.New("create ns failed"))
+
+		err := br.EnsureBackendResources(ctx)
+		require.Error(t, err)
+		assert.Nil(t, br.backendEntity)
+		mes.AssertNotCalled(t, "UpdateEntity", mock.Anything, mock.Anything)
+	})
+
+	t.Run("systemInfo error", func(t *testing.T) {
+		ctx := context.Background()
+		mes := &mockEntityStore{}
+		mns := &mockNamespaceStore{}
+		mmb := &mockMessageBus{}
+
+		br := New(mns, mes, mmb)
+		br.systemInfo = func(bool) (types.System, error) {
+			return types.System{}, errors.New("system info failed")
+		}
+		mns.On("GetNamespace", ctx, systemNamespaceName).Return(&types.Namespace{Name: systemNamespaceName}, nil)
+
+		err := br.EnsureBackendResources(ctx)
+		require.Error(t, err)
+		assert.Nil(t, br.backendEntity)
+		mes.AssertNotCalled(t, "UpdateEntity", mock.Anything, mock.Anything)
+	})
+
+	t.Run("UpdateEntity error", func(t *testing.T) {
+		ctx := context.Background()
+		mes := &mockEntityStore{}
+		mns := &mockNamespaceStore{}
+		mmb := &mockMessageBus{}
+
+		br := New(mns, mes, mmb, WithLabels(map[string]string{"env": "prod"}))
+		br.systemInfo = func(bool) (types.System, error) {
+			return system.MockInfo(), nil
+		}
+		mns.On("GetNamespace", ctx, systemNamespaceName).Return(&types.Namespace{Name: systemNamespaceName}, nil)
+		mes.On("UpdateEntity", ctx, mock.AnythingOfType("*v2.Entity")).Return(errors.New("etcd write failed"))
+
+		err := br.EnsureBackendResources(ctx)
+		require.Error(t, err)
+		assert.Nil(t, br.backendEntity)
+	})
+}
+
+func TestBackendResource_GenerateBackendEvent_NoEntity(t *testing.T) {
+	br := New(&mockNamespaceStore{}, &mockEntityStore{}, &mockMessageBus{})
+	err := br.GenerateBackendEvent(ComponentSecrets, 0, "ok")
+	require.EqualError(t, err, "backend entity doesn't exist")
+}

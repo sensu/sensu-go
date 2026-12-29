@@ -97,8 +97,54 @@ func TestParseStringMap(t *testing.T) {
 			want:  map[string]string{"empty": ""},
 		},
 		{
+			name:  "key=value multiple pairs with empty value",
+			input: "empty=,env=prod",
+			want: map[string]string{
+				"empty": "",
+				"env":   "prod",
+			},
+		},
+		{
+			name:  "key=value multiple pairs where value contains equals",
+			input: "url=https://example.com?a=1,env=prod",
+			want: map[string]string{
+				"url": "https://example.com?a=1",
+				"env": "prod",
+			},
+		},
+		{
+			name:  "key=value duplicate keys last wins",
+			input: "env=dev,env=prod",
+			want:  map[string]string{"env": "prod"},
+		},
+		{
+			name:  "key=value single quoted pair with comma and spaces",
+			input: `"tags=a, b, c"`,
+			want:  map[string]string{"tags": "a, b, c"},
+		},
+		{
+			name:  "json empty object with surrounding whitespace",
+			input: "  { }  ",
+			want:  map[string]string{},
+		},
+		{
 			name:    "invalid json",
 			input:   `{"cluster":`,
+			wantErr: true,
+		},
+		{
+			name:    "json non-string value",
+			input:   `{"count": 123}`,
+			wantErr: true,
+		},
+		{
+			name:    "json array rejected",
+			input:   `["a","b"]`,
+			wantErr: true,
+		},
+		{
+			name:    "json null rejected",
+			input:   `null`,
 			wantErr: true,
 		},
 		{
@@ -112,8 +158,23 @@ func TestParseStringMap(t *testing.T) {
 			wantErr: true,
 		},
 		{
+			name:    "whitespace-only key",
+			input:   "   =value",
+			wantErr: true,
+		},
+		{
 			name:    "second pair missing equals",
 			input:   "a=1,invalid,b=2",
+			wantErr: true,
+		},
+		{
+			name:    "trailing comma in multiple pairs",
+			input:   "a=1,b=2,",
+			wantErr: true,
+		},
+		{
+			name:    "unterminated csv quote in multiple pairs",
+			input:   `a=1,"b=2`,
 			wantErr: true,
 		},
 	}
@@ -222,6 +283,96 @@ func TestGetStringMapStringE(t *testing.T) {
 			t.Fatalf("unexpected error: %v", err)
 		}
 		want := map[string]string{"cluster": "yaml-cluster"}
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("got %#v, want %#v", got, want)
+		}
+	})
+
+	t.Run("nil cmd reads env json and returns empty map when unset", func(t *testing.T) {
+		viper.Reset()
+		defer viper.Reset()
+
+		viper.SetEnvPrefix("test")
+		viper.AutomaticEnv()
+
+		got, err := GetStringMapStringE(nil, "labels", nil)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if got == nil || len(got) != 0 {
+			t.Fatalf("got %#v, want non-nil empty map", got)
+		}
+
+		t.Setenv("TEST_LABELS", `{"region":"us-west-2","tier":"backend"}`)
+		got, err = GetStringMapStringE(nil, "labels", nil)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		want := map[string]string{"region": "us-west-2", "tier": "backend"}
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("got %#v, want %#v", got, want)
+		}
+	})
+
+	t.Run("invalid env string returns error mentioning key", func(t *testing.T) {
+		viper.Reset()
+		defer viper.Reset()
+
+		t.Setenv("TEST_LABELS", "not-a-map")
+		viper.SetEnvPrefix("test")
+		viper.AutomaticEnv()
+
+		var flagLabels map[string]string
+		cmd := &cobra.Command{Use: "test"}
+		cmd.Flags().StringToStringVar(&flagLabels, "labels", nil, "")
+		if err := viper.BindPFlags(cmd.Flags()); err != nil {
+			t.Fatal(err)
+		}
+
+		_, err := GetStringMapStringE(cmd, "labels", flagLabels)
+		if err == nil {
+			t.Fatal("expected error for invalid env value, got nil")
+		}
+		if !strings.Contains(err.Error(), "labels") {
+			t.Fatalf("expected error %q to mention key name", err.Error())
+		}
+	})
+
+	t.Run("whitespace env string returns empty map without error", func(t *testing.T) {
+		viper.Reset()
+		defer viper.Reset()
+
+		t.Setenv("TEST_LABELS", "   ")
+		viper.SetEnvPrefix("test")
+		viper.AutomaticEnv()
+
+		var flagLabels map[string]string
+		cmd := &cobra.Command{Use: "test"}
+		cmd.Flags().StringToStringVar(&flagLabels, "labels", nil, "")
+		if err := viper.BindPFlags(cmd.Flags()); err != nil {
+			t.Fatal(err)
+		}
+
+		got, err := GetStringMapStringE(cmd, "labels", flagLabels)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if got == nil || len(got) != 0 {
+			t.Fatalf("got %#v, want non-nil empty map", got)
+		}
+	})
+
+	t.Run("viper map value returned directly", func(t *testing.T) {
+		viper.Reset()
+		defer viper.Reset()
+
+		viper.Set("labels", map[string]string{"direct": "value"})
+
+		got, err := GetStringMapStringE(nil, "labels", nil)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		want := map[string]string{"direct": "value"}
 		if !reflect.DeepEqual(got, want) {
 			t.Fatalf("got %#v, want %#v", got, want)
 		}

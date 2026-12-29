@@ -301,18 +301,150 @@ func TestNewAgentConfigLabelsAndAnnotationsEnv(t *testing.T) {
 	})
 
 	t.Run("invalid env var returns error", func(t *testing.T) {
+		for _, envVar := range []string{
+			"SENSU_LABELS",
+			"SENSU_ANNOTATIONS",
+			"SENSU_KEEPALIVE_CHECK_LABELS",
+			"SENSU_KEEPALIVE_CHECK_ANNOTATIONS",
+		} {
+			t.Run(envVar, func(t *testing.T) {
+				viper.Reset()
+				defer viper.Reset()
+
+				t.Setenv(envVar, "not-a-valid-map")
+
+				cmd := &cobra.Command{Use: "test"}
+				if err := handleConfig(cmd, []string{}); err != nil {
+					t.Fatalf("unexpected error while calling handleConfig: %v", err)
+				}
+
+				if _, err := NewAgentConfig(cmd); err == nil {
+					t.Fatalf("expected error for invalid %s, got nil", envVar)
+				}
+			})
+		}
+	})
+
+	t.Run("keepalive check env vars json format and flag precedence", func(t *testing.T) {
 		viper.Reset()
 		defer viper.Reset()
 
-		t.Setenv("SENSU_LABELS", "not-a-valid-map")
+		t.Setenv("SENSU_KEEPALIVE_CHECK_LABELS", `{"tier":"critical","team":"sre"}`)
+		t.Setenv("SENSU_KEEPALIVE_CHECK_ANNOTATIONS", `{"runbook":"https://wiki.internal/ka"}`)
 
 		cmd := &cobra.Command{Use: "test"}
 		if err := handleConfig(cmd, []string{}); err != nil {
 			t.Fatalf("unexpected error while calling handleConfig: %v", err)
 		}
 
-		if _, err := NewAgentConfig(cmd); err == nil {
-			t.Fatal("expected error for invalid SENSU_LABELS, got nil")
+		cfg, err := NewAgentConfig(cmd)
+		if err != nil {
+			t.Fatalf("unexpected error while calling NewAgentConfig: %v", err)
+		}
+
+		wantLabels := map[string]string{"tier": "critical", "team": "sre"}
+		if !reflect.DeepEqual(cfg.KeepaliveCheckLabels, wantLabels) {
+			t.Fatalf("cfg.KeepaliveCheckLabels = %#v, want %#v", cfg.KeepaliveCheckLabels, wantLabels)
+		}
+		wantAnnotations := map[string]string{"runbook": "https://wiki.internal/ka"}
+		if !reflect.DeepEqual(cfg.KeepaliveCheckAnnotations, wantAnnotations) {
+			t.Fatalf("cfg.KeepaliveCheckAnnotations = %#v, want %#v", cfg.KeepaliveCheckAnnotations, wantAnnotations)
+		}
+
+		// Explicitly setting flags overrides env vars.
+		if err := cmd.Flags().Set(flagKeepaliveCheckLabels, "tier=override"); err != nil {
+			t.Fatal(err)
+		}
+		if err := cmd.Flags().Set(flagKeepaliveCheckAnnotations, "runbook=override"); err != nil {
+			t.Fatal(err)
+		}
+
+		cfg, err = NewAgentConfig(cmd)
+		if err != nil {
+			t.Fatalf("unexpected error while calling NewAgentConfig: %v", err)
+		}
+		if !reflect.DeepEqual(cfg.KeepaliveCheckLabels, map[string]string{"tier": "override"}) {
+			t.Fatalf("cfg.KeepaliveCheckLabels = %#v, want map[tier:override]", cfg.KeepaliveCheckLabels)
+		}
+		if !reflect.DeepEqual(cfg.KeepaliveCheckAnnotations, map[string]string{"runbook": "override"}) {
+			t.Fatalf("cfg.KeepaliveCheckAnnotations = %#v, want map[runbook:override]", cfg.KeepaliveCheckAnnotations)
+		}
+	})
+
+	t.Run("yaml config file fallback and env override", func(t *testing.T) {
+		viper.Reset()
+		defer viper.Reset()
+
+		configFile := tempConfig(t, "labels:\n  cluster: from-yaml\nannotations:\n  owner: from-yaml\nkeepalive-check-labels:\n  team: from-yaml\nkeepalive-check-annotations:\n  doc: from-yaml\n")
+		defer func() {
+			_ = configFile.Close()
+			_ = os.Remove(configFile.Name())
+		}()
+
+		cmd := &cobra.Command{Use: "test"}
+		if err := handleConfig(cmd, []string{fmt.Sprintf("--%s=%s", flagConfigFile, configFile.Name())}); err != nil {
+			t.Fatalf("unexpected error while calling handleConfig: %v", err)
+		}
+
+		cfg, err := NewAgentConfig(cmd)
+		if err != nil {
+			t.Fatalf("unexpected error while calling NewAgentConfig: %v", err)
+		}
+		if !reflect.DeepEqual(cfg.Labels, map[string]string{"cluster": "from-yaml"}) {
+			t.Fatalf("cfg.Labels = %#v, want map[cluster:from-yaml]", cfg.Labels)
+		}
+		if !reflect.DeepEqual(cfg.Annotations, map[string]string{"owner": "from-yaml"}) {
+			t.Fatalf("cfg.Annotations = %#v, want map[owner:from-yaml]", cfg.Annotations)
+		}
+		if !reflect.DeepEqual(cfg.KeepaliveCheckLabels, map[string]string{"team": "from-yaml"}) {
+			t.Fatalf("cfg.KeepaliveCheckLabels = %#v, want map[team:from-yaml]", cfg.KeepaliveCheckLabels)
+		}
+		if !reflect.DeepEqual(cfg.KeepaliveCheckAnnotations, map[string]string{"doc": "from-yaml"}) {
+			t.Fatalf("cfg.KeepaliveCheckAnnotations = %#v, want map[doc:from-yaml]", cfg.KeepaliveCheckAnnotations)
+		}
+
+		// Env key=value overrides YAML config.
+		viper.Reset()
+		t.Setenv("SENSU_LABELS", "cluster=from-env")
+		cmd = &cobra.Command{Use: "test"}
+		if err := handleConfig(cmd, []string{fmt.Sprintf("--%s=%s", flagConfigFile, configFile.Name())}); err != nil {
+			t.Fatalf("unexpected error while calling handleConfig: %v", err)
+		}
+		cfg, err = NewAgentConfig(cmd)
+		if err != nil {
+			t.Fatalf("unexpected error while calling NewAgentConfig: %v", err)
+		}
+		if !reflect.DeepEqual(cfg.Labels, map[string]string{"cluster": "from-env"}) {
+			t.Fatalf("cfg.Labels = %#v, want map[cluster:from-env]", cfg.Labels)
+		}
+	})
+
+	t.Run("agent-managed-entity preserves env labels", func(t *testing.T) {
+		viper.Reset()
+		defer viper.Reset()
+
+		t.Setenv("SENSU_LABELS", "cluster=docker-compose,env=prod")
+
+		cmd := &cobra.Command{Use: "test"}
+		if err := handleConfig(cmd, []string{}); err != nil {
+			t.Fatalf("unexpected error while calling handleConfig: %v", err)
+		}
+		if err := cmd.Flags().Set(flagAgentManagedEntity, "true"); err != nil {
+			t.Fatal(err)
+		}
+
+		cfg, err := NewAgentConfig(cmd)
+		if err != nil {
+			t.Fatalf("unexpected error while calling NewAgentConfig: %v", err)
+		}
+
+		want := map[string]string{
+			"cluster":             "docker-compose",
+			"env":                 "prod",
+			corev2.ManagedByLabel: "sensu-agent",
+		}
+		if !reflect.DeepEqual(cfg.Labels, want) {
+			t.Fatalf("cfg.Labels = %#v, want %#v", cfg.Labels, want)
 		}
 	})
 }
