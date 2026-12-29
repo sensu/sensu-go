@@ -25,6 +25,26 @@ type BackendResource struct {
 	backendEntity     *corev2.Entity
 	lastEvents        map[string]*eventInfo
 	repeatIntervalSec int64
+	labels            map[string]string
+	annotations       map[string]string
+	systemInfo        func(bool) (types.System, error)
+}
+
+// Option configures a BackendResource.
+type Option func(*BackendResource)
+
+// WithLabels sets the labels applied to the persisted backend entity.
+func WithLabels(labels map[string]string) Option {
+	return func(br *BackendResource) {
+		br.labels = labels
+	}
+}
+
+// WithAnnotations sets the annotations applied to the persisted backend entity.
+func WithAnnotations(annotations map[string]string) Option {
+	return func(br *BackendResource) {
+		br.annotations = annotations
+	}
 }
 
 const (
@@ -35,14 +55,21 @@ const (
 	systemNamespaceName = "sensu-system"
 )
 
-func New(nsStore store.NamespaceStore, entityStore store.EntityStore, bus messaging.MessageBus) *BackendResource {
-	return &BackendResource{
+func New(nsStore store.NamespaceStore, entityStore store.EntityStore, bus messaging.MessageBus, opts ...Option) *BackendResource {
+	br := &BackendResource{
 		nsStore:           nsStore,
 		entityStore:       entityStore,
 		bus:               bus,
 		lastEvents:        map[string]*eventInfo{},
 		repeatIntervalSec: int64(30),
+		systemInfo:        system.Info,
 	}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(br)
+		}
+	}
+	return br
 }
 
 func (br *BackendResource) EnsureBackendResources(ctx context.Context) error {
@@ -58,7 +85,7 @@ func (br *BackendResource) EnsureBackendResources(ctx context.Context) error {
 		}
 	}
 
-	backendEntity, err := getEntity()
+	backendEntity, err := br.getEntity()
 	if err != nil {
 		return err
 	}
@@ -109,14 +136,24 @@ func (br *BackendResource) GenerateBackendEvent(component string, status uint32,
 	return err
 }
 
-func getEntity() (*corev2.Entity, error) {
-	systemInfo, err := system.Info(true)
+func (br *BackendResource) getEntity() (*corev2.Entity, error) {
+	systemInfoFn := br.systemInfo
+	if systemInfoFn == nil {
+		systemInfoFn = system.Info
+	}
+	systemInfo, err := systemInfoFn(true)
 	if err != nil {
 		return nil, err
 	}
 	meta := corev2.NewObjectMeta(systemInfo.Hostname, systemNamespaceName)
+	for k, v := range br.labels {
+		meta.Labels[k] = v
+	}
+	for k, v := range br.annotations {
+		meta.Annotations[k] = v
+	}
 	return &corev2.Entity{
-		EntityClass: "backend",
+		EntityClass: corev2.EntityBackendClass,
 		ObjectMeta:  meta,
 		System:      systemInfo,
 	}, nil

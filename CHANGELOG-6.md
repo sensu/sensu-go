@@ -10,6 +10,7 @@ Versioning](http://semver.org/spec/v2.0.0.html).
 ### Added
 ### Changed
 ### Fixed
+- Fixed `sensu-backend` dropping configured labels and annotations when persisting the `sensu-system` backend entity in etcd, and fixed `sensu-backend`/`sensu-agent` map environment variables (`SENSU_LABELS`, `SENSU_BACKEND_LABELS`, annotations, and keepalive check labels/annotations) silently returning an empty map when given `key=value` syntax instead of JSON (#5246)
 
 ## [6.16.0] - 2026-12-12
 
