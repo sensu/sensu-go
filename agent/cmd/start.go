@@ -14,6 +14,7 @@ import (
 	"github.com/sensu/sensu-go/asset"
 	"github.com/sensu/sensu-go/util/path"
 	"github.com/sensu/sensu-go/util/url"
+	"github.com/sensu/sensu-go/util/viperutil"
 	"github.com/sirupsen/logrus"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -135,8 +136,14 @@ func NewAgentConfig(cmd *cobra.Command) (*agent.Config, error) {
 	cfg.KeepaliveInterval = uint32(viper.GetInt(flagKeepaliveInterval))
 	cfg.KeepaliveWarningTimeout = uint32(viper.GetInt(flagKeepaliveWarningTimeout))
 	cfg.KeepaliveCriticalTimeout = uint32(viper.GetInt(flagKeepaliveCriticalTimeout))
-	cfg.KeepaliveCheckLabels = viper.GetStringMapString(flagKeepaliveCheckLabels)
-	cfg.KeepaliveCheckAnnotations = viper.GetStringMapString(flagKeepaliveCheckAnnotations)
+	cfg.KeepaliveCheckLabels, err = viperutil.GetStringMapStringE(cmd, flagKeepaliveCheckLabels, keepaliveCheckLabels)
+	if err != nil {
+		return nil, err
+	}
+	cfg.KeepaliveCheckAnnotations, err = viperutil.GetStringMapStringE(cmd, flagKeepaliveCheckAnnotations, keepaliveCheckAnnotations)
+	if err != nil {
+		return nil, err
+	}
 	cfg.KeepalivePipelines = viper.GetStringSlice(flagKeepalivePipelines)
 
 	cfg.KeepaliveHighFlapThreshold = viper.GetUint32(flagKeepaliveHighFlapThresold)
@@ -162,10 +169,16 @@ func NewAgentConfig(cmd *cobra.Command) (*agent.Config, error) {
 	cfg.MaxSessionLength = viper.GetDuration(flagMaxSessionLength)
 	cfg.StripNetworks = viper.GetBool(flagStripNetworks)
 
-	// Set the labels & annotations using values defined configuration files
-	// and/or environment variables for now
-	cfg.Labels = viper.GetStringMapString(flagLabels)
-	cfg.Annotations = viper.GetStringMapString(flagAnnotations)
+	// Set the labels & annotations using values defined in flags, environment
+	// variables, or configuration files (in that order of precedence)
+	cfg.Labels, err = viperutil.GetStringMapStringE(cmd, flagLabels, labels)
+	if err != nil {
+		return nil, err
+	}
+	cfg.Annotations, err = viperutil.GetStringMapStringE(cmd, flagAnnotations, annotations)
+	if err != nil {
+		return nil, err
+	}
 
 	// TLS configuration
 	cfg.TLS = &corev2.TLSOptions{}
@@ -194,16 +207,6 @@ func NewAgentConfig(cmd *cobra.Command) (*agent.Config, error) {
 
 	cfg.Redact = viper.GetStringSlice(flagRedact)
 	cfg.Subscriptions = viper.GetStringSlice(flagSubscriptions)
-
-	// Workaround for https://github.com/sensu/sensu-go/issues/2357. Detect if
-	// the flags for labels and annotations were changed. If so, use their
-	// values since flags take precedence over config & environment
-	if flag := cmd.Flags().Lookup(flagLabels); flag != nil && flag.Changed {
-		cfg.Labels = labels
-	}
-	if flag := cmd.Flags().Lookup(flagAnnotations); flag != nil && flag.Changed {
-		cfg.Annotations = annotations
-	}
 
 	cfg.DisableAPI = viper.GetBool(flagDisableAPI)
 	cfg.DisableSockets = viper.GetBool(flagDisableSockets)

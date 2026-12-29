@@ -185,7 +185,7 @@ func Test_handleConfig(t *testing.T) {
 
 	// The configuration file specified via the environment variable should be
 	// used
-	os.Setenv("SENSU_CONFIG_FILE", configFileForEnv.Name())
+	t.Setenv("SENSU_CONFIG_FILE", configFileForEnv.Name())
 	if err := handleConfig(cmd, []string{}); err != nil {
 		t.Fatal("unexpected error while calling handleConfig: ", err)
 	}
@@ -200,4 +200,119 @@ func Test_handleConfig(t *testing.T) {
 	if namespace := viper.GetString(flagNamespace); namespace != "ops" {
 		t.Fatalf("handleConfig() namespace = %s, want %s", namespace, "ops")
 	}
+}
+
+func TestNewAgentConfigLabelsAndAnnotationsEnv(t *testing.T) {
+	t.Run("env var key=value format", func(t *testing.T) {
+		viper.Reset()
+		defer viper.Reset()
+
+		t.Setenv("SENSU_LABELS", "cluster=docker-compose,env=prod")
+		t.Setenv("SENSU_ANNOTATIONS", "owner=ops,url=https://example.com?a=1")
+		t.Setenv("SENSU_KEEPALIVE_CHECK_LABELS", "team=sre")
+		t.Setenv("SENSU_KEEPALIVE_CHECK_ANNOTATIONS", "runbook=https://wiki.internal/keepalive?id=1")
+
+		cmd := &cobra.Command{Use: "test"}
+		if err := handleConfig(cmd, []string{}); err != nil {
+			t.Fatalf("unexpected error while calling handleConfig: %v", err)
+		}
+
+		cfg, err := NewAgentConfig(cmd)
+		if err != nil {
+			t.Fatalf("unexpected error while calling NewAgentConfig: %v", err)
+		}
+
+		if !reflect.DeepEqual(cfg.Labels, map[string]string{"cluster": "docker-compose", "env": "prod"}) {
+			t.Fatalf("cfg.Labels = %#v, want cluster=docker-compose,env=prod", cfg.Labels)
+		}
+		if !reflect.DeepEqual(cfg.Annotations, map[string]string{"owner": "ops", "url": "https://example.com?a=1"}) {
+			t.Fatalf("cfg.Annotations = %#v", cfg.Annotations)
+		}
+		if !reflect.DeepEqual(cfg.KeepaliveCheckLabels, map[string]string{"team": "sre"}) {
+			t.Fatalf("cfg.KeepaliveCheckLabels = %#v", cfg.KeepaliveCheckLabels)
+		}
+		if !reflect.DeepEqual(cfg.KeepaliveCheckAnnotations, map[string]string{"runbook": "https://wiki.internal/keepalive?id=1"}) {
+			t.Fatalf("cfg.KeepaliveCheckAnnotations = %#v", cfg.KeepaliveCheckAnnotations)
+		}
+	})
+
+	t.Run("env var json format", func(t *testing.T) {
+		viper.Reset()
+		defer viper.Reset()
+
+		t.Setenv("SENSU_LABELS", `{"region": "us-east-1", "type": "website"}`)
+		t.Setenv("SENSU_ANNOTATIONS", `{"maintainer": "Team A"}`)
+
+		cmd := &cobra.Command{Use: "test"}
+		if err := handleConfig(cmd, []string{}); err != nil {
+			t.Fatalf("unexpected error while calling handleConfig: %v", err)
+		}
+
+		cfg, err := NewAgentConfig(cmd)
+		if err != nil {
+			t.Fatalf("unexpected error while calling NewAgentConfig: %v", err)
+		}
+
+		wantLabels := map[string]string{"region": "us-east-1", "type": "website"}
+		if !reflect.DeepEqual(cfg.Labels, wantLabels) {
+			t.Fatalf("cfg.Labels = %#v, want %#v", cfg.Labels, wantLabels)
+		}
+		wantAnnotations := map[string]string{"maintainer": "Team A"}
+		if !reflect.DeepEqual(cfg.Annotations, wantAnnotations) {
+			t.Fatalf("cfg.Annotations = %#v, want %#v", cfg.Annotations, wantAnnotations)
+		}
+	})
+
+	t.Run("flag overrides env var and config file", func(t *testing.T) {
+		viper.Reset()
+		defer viper.Reset()
+
+		configFile := tempConfig(t, "labels:\n  source: yaml\nannotations:\n  source: yaml\n")
+		defer func() {
+			_ = configFile.Close()
+			_ = os.Remove(configFile.Name())
+		}()
+
+		t.Setenv("SENSU_LABELS", "source=env")
+		t.Setenv("SENSU_ANNOTATIONS", "source=env")
+
+		cmd := &cobra.Command{Use: "test"}
+		if err := handleConfig(cmd, []string{fmt.Sprintf("--%s=%s", flagConfigFile, configFile.Name())}); err != nil {
+			t.Fatalf("unexpected error while calling handleConfig: %v", err)
+		}
+		if err := cmd.Flags().Set(flagLabels, "source=flag"); err != nil {
+			t.Fatal(err)
+		}
+		if err := cmd.Flags().Set(flagAnnotations, "source=flag"); err != nil {
+			t.Fatal(err)
+		}
+
+		cfg, err := NewAgentConfig(cmd)
+		if err != nil {
+			t.Fatalf("unexpected error while calling NewAgentConfig: %v", err)
+		}
+
+		if !reflect.DeepEqual(cfg.Labels, map[string]string{"source": "flag"}) {
+			t.Fatalf("cfg.Labels = %#v, want map[source:flag]", cfg.Labels)
+		}
+		if !reflect.DeepEqual(cfg.Annotations, map[string]string{"source": "flag"}) {
+			t.Fatalf("cfg.Annotations = %#v, want map[source:flag]", cfg.Annotations)
+		}
+	})
+
+	t.Run("invalid env var returns error", func(t *testing.T) {
+		viper.Reset()
+		defer viper.Reset()
+
+		t.Setenv("SENSU_LABELS", "not-a-valid-map")
+
+		cmd := &cobra.Command{Use: "test"}
+		if err := handleConfig(cmd, []string{}); err != nil {
+			t.Fatalf("unexpected error while calling handleConfig: %v", err)
+		}
+
+		if _, err := NewAgentConfig(cmd); err == nil {
+			t.Fatal("expected error for invalid SENSU_LABELS, got nil")
+		}
+	})
 }

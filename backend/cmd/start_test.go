@@ -3,6 +3,7 @@ package cmd
 import (
 	"fmt"
 	"os"
+	"reflect"
 	"testing"
 
 	"github.com/spf13/cobra"
@@ -74,7 +75,7 @@ func Test_handleConfig(t *testing.T) {
 
 	// The configuration file specified via the environment variable should be
 	// used
-	os.Setenv("SENSU_BACKEND_CONFIG_FILE", configFileForEnv.Name())
+	t.Setenv("SENSU_BACKEND_CONFIG_FILE", configFileForEnv.Name())
 	if err := handleConfig(cmd, []string{}, true); err != nil {
 		t.Fatal("unexpected error while calling handleConfig: ", err)
 	}
@@ -89,4 +90,141 @@ func Test_handleConfig(t *testing.T) {
 	if host := viper.GetString(flagAgentHost); host != "localhost" {
 		t.Fatalf("handleConfig() host = %s, want %s", host, "localhost")
 	}
+}
+
+func TestNewBackendConfigLabelsAndAnnotations(t *testing.T) {
+	t.Run("env var key=value format", func(t *testing.T) {
+		viper.Reset()
+		defer viper.Reset()
+
+		t.Setenv("SENSU_BACKEND_LABELS", "cluster=docker-compose,env=prod")
+		t.Setenv("SENSU_BACKEND_ANNOTATIONS", "owner=ops,url=https://example.com?a=1")
+
+		cmd := &cobra.Command{Use: "test"}
+		if err := handleConfig(cmd, []string{}, true); err != nil {
+			t.Fatalf("unexpected error while calling handleConfig: %v", err)
+		}
+
+		cfg, err := newBackendConfig(cmd)
+		if err != nil {
+			t.Fatalf("unexpected error while calling newBackendConfig: %v", err)
+		}
+
+		wantLabels := map[string]string{"cluster": "docker-compose", "env": "prod"}
+		if !reflect.DeepEqual(cfg.Labels, wantLabels) {
+			t.Fatalf("cfg.Labels = %#v, want %#v", cfg.Labels, wantLabels)
+		}
+		wantAnnotations := map[string]string{"owner": "ops", "url": "https://example.com?a=1"}
+		if !reflect.DeepEqual(cfg.Annotations, wantAnnotations) {
+			t.Fatalf("cfg.Annotations = %#v, want %#v", cfg.Annotations, wantAnnotations)
+		}
+	})
+
+	t.Run("env var json format", func(t *testing.T) {
+		viper.Reset()
+		defer viper.Reset()
+
+		t.Setenv("SENSU_BACKEND_LABELS", `{"cluster": "docker-compose", "region": "us-east-1"}`)
+		t.Setenv("SENSU_BACKEND_ANNOTATIONS", `{"maintainer": "Team A"}`)
+
+		cmd := &cobra.Command{Use: "test"}
+		if err := handleConfig(cmd, []string{}, true); err != nil {
+			t.Fatalf("unexpected error while calling handleConfig: %v", err)
+		}
+
+		cfg, err := newBackendConfig(cmd)
+		if err != nil {
+			t.Fatalf("unexpected error while calling newBackendConfig: %v", err)
+		}
+
+		wantLabels := map[string]string{"cluster": "docker-compose", "region": "us-east-1"}
+		if !reflect.DeepEqual(cfg.Labels, wantLabels) {
+			t.Fatalf("cfg.Labels = %#v, want %#v", cfg.Labels, wantLabels)
+		}
+		wantAnnotations := map[string]string{"maintainer": "Team A"}
+		if !reflect.DeepEqual(cfg.Annotations, wantAnnotations) {
+			t.Fatalf("cfg.Annotations = %#v, want %#v", cfg.Annotations, wantAnnotations)
+		}
+	})
+
+	t.Run("flag overrides env var and config file", func(t *testing.T) {
+		viper.Reset()
+		defer viper.Reset()
+
+		configFile := tempConfig(t, "labels:\n  source: yaml\nannotations:\n  source: yaml\n")
+		defer func() {
+			_ = configFile.Close()
+			_ = os.Remove(configFile.Name())
+		}()
+
+		t.Setenv("SENSU_BACKEND_LABELS", "source=env")
+		t.Setenv("SENSU_BACKEND_ANNOTATIONS", "source=env")
+
+		cmd := &cobra.Command{Use: "test"}
+		if err := handleConfig(cmd, []string{fmt.Sprintf("--%s=%s", flagConfigFile, configFile.Name())}, true); err != nil {
+			t.Fatalf("unexpected error while calling handleConfig: %v", err)
+		}
+		if err := cmd.Flags().Set(flagLabels, "source=flag"); err != nil {
+			t.Fatal(err)
+		}
+		if err := cmd.Flags().Set(flagAnnotations, "source=flag"); err != nil {
+			t.Fatal(err)
+		}
+
+		cfg, err := newBackendConfig(cmd)
+		if err != nil {
+			t.Fatalf("unexpected error while calling newBackendConfig: %v", err)
+		}
+
+		if !reflect.DeepEqual(cfg.Labels, map[string]string{"source": "flag"}) {
+			t.Fatalf("cfg.Labels = %#v, want map[source:flag]", cfg.Labels)
+		}
+		if !reflect.DeepEqual(cfg.Annotations, map[string]string{"source": "flag"}) {
+			t.Fatalf("cfg.Annotations = %#v, want map[source:flag]", cfg.Annotations)
+		}
+	})
+
+	t.Run("yaml config file used when env and flag unset", func(t *testing.T) {
+		viper.Reset()
+		defer viper.Reset()
+
+		configFile := tempConfig(t, "labels:\n  cluster: from-yaml\nannotations:\n  owner: from-yaml\n")
+		defer func() {
+			_ = configFile.Close()
+			_ = os.Remove(configFile.Name())
+		}()
+
+		cmd := &cobra.Command{Use: "test"}
+		if err := handleConfig(cmd, []string{fmt.Sprintf("--%s=%s", flagConfigFile, configFile.Name())}, true); err != nil {
+			t.Fatalf("unexpected error while calling handleConfig: %v", err)
+		}
+
+		cfg, err := newBackendConfig(cmd)
+		if err != nil {
+			t.Fatalf("unexpected error while calling newBackendConfig: %v", err)
+		}
+
+		if !reflect.DeepEqual(cfg.Labels, map[string]string{"cluster": "from-yaml"}) {
+			t.Fatalf("cfg.Labels = %#v, want map[cluster:from-yaml]", cfg.Labels)
+		}
+		if !reflect.DeepEqual(cfg.Annotations, map[string]string{"owner": "from-yaml"}) {
+			t.Fatalf("cfg.Annotations = %#v, want map[owner:from-yaml]", cfg.Annotations)
+		}
+	})
+
+	t.Run("invalid env var returns error", func(t *testing.T) {
+		viper.Reset()
+		defer viper.Reset()
+
+		t.Setenv("SENSU_BACKEND_LABELS", "not-a-valid-map")
+
+		cmd := &cobra.Command{Use: "test"}
+		if err := handleConfig(cmd, []string{}, true); err != nil {
+			t.Fatalf("unexpected error while calling handleConfig: %v", err)
+		}
+
+		if _, err := newBackendConfig(cmd); err == nil {
+			t.Fatal("expected error for invalid SENSU_BACKEND_LABELS, got nil")
+		}
+	})
 }

@@ -403,7 +403,13 @@ func Initialize(ctx context.Context, config *Config) (*Backend, error) {
 	}
 
 	// Create sensu-system namespace and backend entity
-	br := resource.New(b.Store, b.Store, bus)
+	br := resource.New(
+		b.Store,
+		b.Store,
+		bus,
+		resource.WithLabels(b.Cfg.Labels),
+		resource.WithAnnotations(b.Cfg.Annotations),
+	)
 	if err := br.EnsureBackendResources(ctx); err != nil {
 		return nil, fmt.Errorf("error creating system namespace and backend entity: %s", err.Error())
 	}

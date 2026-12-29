@@ -23,6 +23,7 @@ import (
 	"github.com/sensu/sensu-go/backend/etcd"
 	"github.com/sensu/sensu-go/util/path"
 	stringsutil "github.com/sensu/sensu-go/util/strings"
+	"github.com/sensu/sensu-go/util/viperutil"
 	"github.com/sirupsen/logrus"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -214,169 +215,13 @@ func StartCommand(initialize InitializeFunc) *cobra.Command {
 		SilenceErrors: true,
 		SilenceUsage:  true,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			_ = viper.BindPFlags(cmd.Flags())
 			if setupErr != nil {
 				return setupErr
 			}
 
-			level, err := logrus.ParseLevel(viper.GetString(flagLogLevel))
+			cfg, err := newBackendConfig(cmd)
 			if err != nil {
 				return err
-			}
-			logrus.SetLevel(level)
-
-			if millisecondTime := viper.GetBool(flagLogMillisecondTime); millisecondTime {
-				formatter := logrus.StandardLogger().Formatter
-				var copy logrus.JSONFormatter
-				if orig, ok := formatter.(*logrus.JSONFormatter); ok {
-					copy = *orig
-					copy.TimestampFormat = timestampFormatMillisecond
-					logrus.SetFormatter(&copy)
-				}
-			}
-
-			// If no clustering options are provided, default to a static
-			// cluster 'defaultEtcdName=defaultEtcdPeerURL'.
-			initialCluster := viper.GetString(flagEtcdInitialCluster)
-			etcdDiscovery := viper.GetString(flagEtcdDiscovery)
-			SrvDiscovery := viper.GetString(flagEtcdDiscoverySrv)
-
-			if initialCluster == "" && etcdDiscovery == "" && SrvDiscovery == "" {
-				initialCluster = fmt.Sprintf("%s=%s", defaultEtcdName, defaultEtcdPeerURL)
-			}
-
-			cfg := &backend.Config{
-				AgentHost:             viper.GetString(flagAgentHost),
-				AgentPort:             viper.GetInt(flagAgentPort),
-				AgentWriteTimeout:     viper.GetInt(backend.FlagAgentWriteTimeout),
-				AgentServeWaitTime:    viper.GetDuration(flagAgentServeWaitTime),
-				APIListenAddress:      viper.GetString(flagAPIListenAddress),
-				APIRequestLimit:       viper.GetInt64(flagAPIRequestLimit),
-				APIURL:                viper.GetString(flagAPIURL),
-				APIWriteTimeout:       viper.GetDuration(flagAPIWriteTimeout),
-				APIServeWaitTime:      viper.GetDuration(flagAPIServeWaitTime),
-				AssetsRateLimit:       rate.Limit(viper.GetFloat64(flagAssetsRateLimit)),
-				AssetsBurstLimit:      viper.GetInt(flagAssetsBurstLimit),
-				DashboardHost:         viper.GetString(flagDashboardHost),
-				DashboardPort:         viper.GetInt(flagDashboardPort),
-				DashboardTLSCertFile:  viper.GetString(flagDashboardCertFile),
-				DashboardTLSKeyFile:   viper.GetString(flagDashboardKeyFile),
-				DashboardWriteTimeout: viper.GetDuration(flagDashboardWriteTimeout),
-				DeregistrationHandler: viper.GetString(flagDeregistrationHandler),
-				CacheDir:              viper.GetString(flagCacheDir),
-				StateDir:              viper.GetString(flagStateDir),
-
-				DefaultSilencedExpiryTime:    viper.GetDuration(flagDefaultSilencedExpiryTime),
-				MaxSilencedExpiryTimeAllowed: viper.GetDuration(flagMaxSilencedExpiryTimeAllowed),
-
-				EtcdAdvertiseClientURLs:        viper.GetStringSlice(flagEtcdAdvertiseClientURLs),
-				EtcdListenClientURLs:           viper.GetStringSlice(flagEtcdListenClientURLs),
-				EtcdClientURLs:                 fallbackStringSlice(flagEtcdClientURLs, flagEtcdAdvertiseClientURLs),
-				EtcdListenPeerURLs:             viper.GetStringSlice(flagEtcdPeerURLs),
-				EtcdInitialCluster:             initialCluster,
-				EtcdInitialClusterState:        viper.GetString(flagEtcdInitialClusterState),
-				EtcdDiscovery:                  etcdDiscovery,
-				EtcdDiscoverySrv:               SrvDiscovery,
-				EtcdInitialAdvertisePeerURLs:   viper.GetStringSlice(flagEtcdInitialAdvertisePeerURLs),
-				EtcdInitialClusterToken:        viper.GetString(flagEtcdInitialClusterToken),
-				EtcdName:                       viper.GetString(flagEtcdNodeName),
-				EtcdCipherSuites:               viper.GetStringSlice(flagEtcdCipherSuites),
-				EtcdQuotaBackendBytes:          viper.GetInt64(flagEtcdQuotaBackendBytes),
-				EtcdMaxRequestBytes:            viper.GetUint(flagEtcdMaxRequestBytes),
-				EtcdHeartbeatInterval:          viper.GetUint(flagEtcdHeartbeatInterval),
-				EtcdElectionTimeout:            viper.GetUint(flagEtcdElectionTimeout),
-				EtcdLogLevel:                   viper.GetString(flagEtcdLogLevel),
-				EtcdClientLogLevel:             viper.GetString(flagEtcdClientLogLevel),
-				EtcdClientUsername:             viper.GetString(envEtcdClientUsername),
-				EtcdClientPassword:             viper.GetString(envEtcdClientPassword),
-				EtcdUnsafeNoFsync:              viper.GetBool(flagEtcdUnsafeNoFsync),
-				NoEmbedEtcd:                    viper.GetBool(flagNoEmbedEtcd),
-				Labels:                         viper.GetStringMapString(flagLabels),
-				Annotations:                    viper.GetStringMapString(flagAnnotations),
-				DisablePlatformMetrics:         viper.GetBool(flagDisablePlatformMetrics),
-				PlatformMetricsLoggingInterval: viper.GetDuration(flagPlatformMetricsLoggingInterval),
-				PlatformMetricsLogFile:         viper.GetString(flagPlatformMetricsLogFile),
-				EventLogBufferSize:             viper.GetInt(flagEventLogBufferSize),
-				EventLogBufferWait:             viper.GetDuration(flagEventLogBufferWait),
-				EventLogFile:                   viper.GetString(flagEventLogFile),
-				EventLogParallelEncoders:       viper.GetBool(flagEventLogParallelEncoders),
-
-				AccessTokenExpiry:  viper.GetDuration(flagAccessTokenExpiry),
-				RefreshTokenExpiry: viper.GetDuration(flagRefreshTokenExpiry),
-
-				HighKeepaliveFlapThresold: viper.GetUint32(flagHighKeepaliveThresold),
-				LowKeepaliveFlapThresold:  viper.GetUint32(flagLowKeepaliveThresold),
-			}
-
-			if flag := cmd.Flags().Lookup(flagLabels); flag != nil && flag.Changed {
-				cfg.Labels = labels
-			}
-			if flag := cmd.Flags().Lookup(flagAnnotations); flag != nil && flag.Changed {
-				cfg.Annotations = annotations
-			}
-
-			// Sensu APIs TLS config
-			certFile := viper.GetString(flagCertFile)
-			keyFile := viper.GetString(flagKeyFile)
-			insecureSkipTLSVerify := viper.GetBool(flagInsecureSkipTLSVerify)
-			// TODO(ccressent gbolo): issue #2548
-			// Eventually this should be changed: --insecure-skip-tls-verify --etcd-insecure-skip-tls-verify
-			trustedCAFile := viper.GetString(flagTrustedCAFile)
-
-			if certFile != "" && keyFile != "" {
-				cfg.TLS = &corev2.TLSOptions{
-					CertFile:           certFile,
-					KeyFile:            keyFile,
-					TrustedCAFile:      trustedCAFile,
-					InsecureSkipVerify: insecureSkipTLSVerify,
-				}
-			} else if certFile != "" || keyFile != "" {
-				return fmt.Errorf(
-					"tls configuration error, both flags --%s & --%s are required",
-					flagCertFile, flagKeyFile)
-			}
-
-			if cf, kf := len(cfg.DashboardTLSCertFile) == 0, len(cfg.DashboardTLSKeyFile) == 0; cf != kf {
-				return fmt.Errorf(
-					"dashboard tls configuration error, both flags --%s and --%s are required",
-					flagDashboardCertFile, flagDashboardKeyFile,
-				)
-			}
-
-			// Etcd TLS config
-			cfg.EtcdClientTLSInfo = etcd.TLSInfo{
-				CertFile:       viper.GetString(flagEtcdCertFile),
-				KeyFile:        viper.GetString(flagEtcdKeyFile),
-				TrustedCAFile:  viper.GetString(flagEtcdTrustedCAFile),
-				ClientCertAuth: viper.GetBool(flagEtcdClientCertAuth),
-			}
-			cfg.EtcdPeerTLSInfo = etcd.TLSInfo{
-				CertFile:       viper.GetString(flagEtcdPeerCertFile),
-				KeyFile:        viper.GetString(flagEtcdPeerKeyFile),
-				TrustedCAFile:  viper.GetString(flagEtcdPeerTrustedCAFile),
-				ClientCertAuth: viper.GetBool(flagEtcdPeerClientCertAuth),
-			}
-
-			// Etcd log level
-			if cfg.EtcdLogLevel == "" {
-				switch level {
-				case logrus.TraceLevel:
-					cfg.EtcdLogLevel = "debug"
-				case logrus.WarnLevel:
-					cfg.EtcdLogLevel = "warn"
-				default:
-					cfg.EtcdLogLevel = level.String()
-				}
-			}
-
-			// initialize global log level registry
-			if viper.GetString(flagLogLevel) != "" {
-				globalLogging.InitLogLevel(viper.GetString(flagLogLevel))
-				globalLogging.SetAllLoggersLevel(viper.GetString(flagLogLevel))
-			}
-
-			if viper.GetBool(flagLogMillisecondTime) {
-				cfg.EtcdLogTimestampLayout = timestampFormatMillisecond
 			}
 
 			ctx, cancel := context.WithCancel(context.Background())
@@ -408,6 +253,174 @@ func StartCommand(initialize InitializeFunc) *cobra.Command {
 	setupErr = handleConfig(cmd, os.Args[1:], true)
 
 	return cmd
+}
+
+func newBackendConfig(cmd *cobra.Command) (*backend.Config, error) {
+	_ = viper.BindPFlags(cmd.Flags())
+
+	level, err := logrus.ParseLevel(viper.GetString(flagLogLevel))
+	if err != nil {
+		return nil, err
+	}
+	logrus.SetLevel(level)
+
+	if millisecondTime := viper.GetBool(flagLogMillisecondTime); millisecondTime {
+		formatter := logrus.StandardLogger().Formatter
+		var copy logrus.JSONFormatter
+		if orig, ok := formatter.(*logrus.JSONFormatter); ok {
+			copy = *orig
+			copy.TimestampFormat = timestampFormatMillisecond
+			logrus.SetFormatter(&copy)
+		}
+	}
+
+	// If no clustering options are provided, default to a static
+	// cluster 'defaultEtcdName=defaultEtcdPeerURL'.
+	initialCluster := viper.GetString(flagEtcdInitialCluster)
+	etcdDiscovery := viper.GetString(flagEtcdDiscovery)
+	SrvDiscovery := viper.GetString(flagEtcdDiscoverySrv)
+
+	if initialCluster == "" && etcdDiscovery == "" && SrvDiscovery == "" {
+		initialCluster = fmt.Sprintf("%s=%s", defaultEtcdName, defaultEtcdPeerURL)
+	}
+
+	cfgLabels, err := viperutil.GetStringMapStringE(cmd, flagLabels, labels)
+	if err != nil {
+		return nil, err
+	}
+	cfgAnnotations, err := viperutil.GetStringMapStringE(cmd, flagAnnotations, annotations)
+	if err != nil {
+		return nil, err
+	}
+
+	cfg := &backend.Config{
+		AgentHost:             viper.GetString(flagAgentHost),
+		AgentPort:             viper.GetInt(flagAgentPort),
+		AgentWriteTimeout:     viper.GetInt(backend.FlagAgentWriteTimeout),
+		AgentServeWaitTime:    viper.GetDuration(flagAgentServeWaitTime),
+		APIListenAddress:      viper.GetString(flagAPIListenAddress),
+		APIRequestLimit:       viper.GetInt64(flagAPIRequestLimit),
+		APIURL:                viper.GetString(flagAPIURL),
+		APIWriteTimeout:       viper.GetDuration(flagAPIWriteTimeout),
+		APIServeWaitTime:      viper.GetDuration(flagAPIServeWaitTime),
+		AssetsRateLimit:       rate.Limit(viper.GetFloat64(flagAssetsRateLimit)),
+		AssetsBurstLimit:      viper.GetInt(flagAssetsBurstLimit),
+		DashboardHost:         viper.GetString(flagDashboardHost),
+		DashboardPort:         viper.GetInt(flagDashboardPort),
+		DashboardTLSCertFile:  viper.GetString(flagDashboardCertFile),
+		DashboardTLSKeyFile:   viper.GetString(flagDashboardKeyFile),
+		DashboardWriteTimeout: viper.GetDuration(flagDashboardWriteTimeout),
+		DeregistrationHandler: viper.GetString(flagDeregistrationHandler),
+		CacheDir:              viper.GetString(flagCacheDir),
+		StateDir:              viper.GetString(flagStateDir),
+
+		DefaultSilencedExpiryTime:    viper.GetDuration(flagDefaultSilencedExpiryTime),
+		MaxSilencedExpiryTimeAllowed: viper.GetDuration(flagMaxSilencedExpiryTimeAllowed),
+
+		EtcdAdvertiseClientURLs:        viper.GetStringSlice(flagEtcdAdvertiseClientURLs),
+		EtcdListenClientURLs:           viper.GetStringSlice(flagEtcdListenClientURLs),
+		EtcdClientURLs:                 fallbackStringSlice(flagEtcdClientURLs, flagEtcdAdvertiseClientURLs),
+		EtcdListenPeerURLs:             viper.GetStringSlice(flagEtcdPeerURLs),
+		EtcdInitialCluster:             initialCluster,
+		EtcdInitialClusterState:        viper.GetString(flagEtcdInitialClusterState),
+		EtcdDiscovery:                  etcdDiscovery,
+		EtcdDiscoverySrv:               SrvDiscovery,
+		EtcdInitialAdvertisePeerURLs:   viper.GetStringSlice(flagEtcdInitialAdvertisePeerURLs),
+		EtcdInitialClusterToken:        viper.GetString(flagEtcdInitialClusterToken),
+		EtcdName:                       viper.GetString(flagEtcdNodeName),
+		EtcdCipherSuites:               viper.GetStringSlice(flagEtcdCipherSuites),
+		EtcdQuotaBackendBytes:          viper.GetInt64(flagEtcdQuotaBackendBytes),
+		EtcdMaxRequestBytes:            viper.GetUint(flagEtcdMaxRequestBytes),
+		EtcdHeartbeatInterval:          viper.GetUint(flagEtcdHeartbeatInterval),
+		EtcdElectionTimeout:            viper.GetUint(flagEtcdElectionTimeout),
+		EtcdLogLevel:                   viper.GetString(flagEtcdLogLevel),
+		EtcdClientLogLevel:             viper.GetString(flagEtcdClientLogLevel),
+		EtcdClientUsername:             viper.GetString(envEtcdClientUsername),
+		EtcdClientPassword:             viper.GetString(envEtcdClientPassword),
+		EtcdUnsafeNoFsync:              viper.GetBool(flagEtcdUnsafeNoFsync),
+		NoEmbedEtcd:                    viper.GetBool(flagNoEmbedEtcd),
+		Labels:                         cfgLabels,
+		Annotations:                    cfgAnnotations,
+		DisablePlatformMetrics:         viper.GetBool(flagDisablePlatformMetrics),
+		PlatformMetricsLoggingInterval: viper.GetDuration(flagPlatformMetricsLoggingInterval),
+		PlatformMetricsLogFile:         viper.GetString(flagPlatformMetricsLogFile),
+		EventLogBufferSize:             viper.GetInt(flagEventLogBufferSize),
+		EventLogBufferWait:             viper.GetDuration(flagEventLogBufferWait),
+		EventLogFile:                   viper.GetString(flagEventLogFile),
+		EventLogParallelEncoders:       viper.GetBool(flagEventLogParallelEncoders),
+
+		AccessTokenExpiry:  viper.GetDuration(flagAccessTokenExpiry),
+		RefreshTokenExpiry: viper.GetDuration(flagRefreshTokenExpiry),
+
+		HighKeepaliveFlapThresold: viper.GetUint32(flagHighKeepaliveThresold),
+		LowKeepaliveFlapThresold:  viper.GetUint32(flagLowKeepaliveThresold),
+	}
+
+	// Sensu APIs TLS config
+	certFile := viper.GetString(flagCertFile)
+	keyFile := viper.GetString(flagKeyFile)
+	insecureSkipTLSVerify := viper.GetBool(flagInsecureSkipTLSVerify)
+	// TODO(ccressent gbolo): issue #2548
+	// Eventually this should be changed: --insecure-skip-tls-verify --etcd-insecure-skip-tls-verify
+	trustedCAFile := viper.GetString(flagTrustedCAFile)
+
+	if certFile != "" && keyFile != "" {
+		cfg.TLS = &corev2.TLSOptions{
+			CertFile:           certFile,
+			KeyFile:            keyFile,
+			TrustedCAFile:      trustedCAFile,
+			InsecureSkipVerify: insecureSkipTLSVerify,
+		}
+	} else if certFile != "" || keyFile != "" {
+		return nil, fmt.Errorf(
+			"tls configuration error, both flags --%s & --%s are required",
+			flagCertFile, flagKeyFile)
+	}
+
+	if cf, kf := len(cfg.DashboardTLSCertFile) == 0, len(cfg.DashboardTLSKeyFile) == 0; cf != kf {
+		return nil, fmt.Errorf(
+			"dashboard tls configuration error, both flags --%s and --%s are required",
+			flagDashboardCertFile, flagDashboardKeyFile,
+		)
+	}
+
+	// Etcd TLS config
+	cfg.EtcdClientTLSInfo = etcd.TLSInfo{
+		CertFile:       viper.GetString(flagEtcdCertFile),
+		KeyFile:        viper.GetString(flagEtcdKeyFile),
+		TrustedCAFile:  viper.GetString(flagEtcdTrustedCAFile),
+		ClientCertAuth: viper.GetBool(flagEtcdClientCertAuth),
+	}
+	cfg.EtcdPeerTLSInfo = etcd.TLSInfo{
+		CertFile:       viper.GetString(flagEtcdPeerCertFile),
+		KeyFile:        viper.GetString(flagEtcdPeerKeyFile),
+		TrustedCAFile:  viper.GetString(flagEtcdPeerTrustedCAFile),
+		ClientCertAuth: viper.GetBool(flagEtcdPeerClientCertAuth),
+	}
+
+	// Etcd log level
+	if cfg.EtcdLogLevel == "" {
+		switch level {
+		case logrus.TraceLevel:
+			cfg.EtcdLogLevel = "debug"
+		case logrus.WarnLevel:
+			cfg.EtcdLogLevel = "warn"
+		default:
+			cfg.EtcdLogLevel = level.String()
+		}
+	}
+
+	// initialize global log level registry
+	if viper.GetString(flagLogLevel) != "" {
+		globalLogging.InitLogLevel(viper.GetString(flagLogLevel))
+		globalLogging.SetAllLoggersLevel(viper.GetString(flagLogLevel))
+	}
+
+	if viper.GetBool(flagLogMillisecondTime) {
+		cfg.EtcdLogTimestampLayout = timestampFormatMillisecond
+	}
+
+	return cfg, nil
 }
 
 func handleConfig(cmd *cobra.Command, arguments []string, server bool) error {
